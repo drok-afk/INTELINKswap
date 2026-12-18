@@ -4,7 +4,7 @@ export function StaticPanel({ kind }: { kind: 'perp' | 'staking' }) {
       ? {
           title: 'Perpetuals',
           lead: 'Perpetual contracts are not connected.',
-          body: 'INTLINKswap does not route perpetual orders. No positions, margin, funding rates, or open interest are shown because no perp contract is configured for this app.',
+          body: 'InterlinkSwap does not route perpetual orders. No positions, margin, funding rates, or open interest are shown because no perp contract is configured for this app.',
         }
       : {
           title: 'Staking',

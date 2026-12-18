@@ -506,7 +506,7 @@ export function SwapCard({
       <p className="mt-2 text-center text-xs text-muted">
         {shownAction.type === 'approve'
           ? `This allows the PancakeSwap V2 router to spend exactly this amount of ${tokenIn.symbol}.`
-          : 'Network fee is paid in BNB by the signing wallet. INTLINKswap never holds funds.'}
+          : 'Network fee is paid in BNB by the signing wallet. InterlinkSwap never holds funds.'}
       </p>
       {tokenIn.address !== 'native' && allowance !== null && amount !== null && allowance > 0n && allowance < amount && shownAction.type === 'approve' && (
         <p className="mt-1 text-center text-xs text-amber-700">This token needs the old approval reset to zero first. You will confirm two wallet requests.</p>

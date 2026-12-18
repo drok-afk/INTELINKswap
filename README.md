@@ -1,6 +1,6 @@
-# INTLINKswap
+# InterlinkSwap
 
-INTLINKswap is a non-custodial swap app for BNB Smart Chain (BEP20, chain ID 56). It quotes and swaps through PancakeSwap V2. The site never holds funds and never asks for a seed phrase, mnemonic, or private key.
+InterlinkSwap is a non-custodial swap app for BNB Smart Chain (BEP20, chain ID 56). It quotes and swaps through PancakeSwap V2. The site never holds funds and never asks for a seed phrase, mnemonic, or private key.
 
 ## What you can do
 

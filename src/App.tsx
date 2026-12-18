@@ -104,8 +104,8 @@ function Shell() {
           <div className="flex items-center gap-2" data-testid="brand">
             <Logo className="h-8 w-8 shrink-0 sm:h-9 sm:w-9" />
             <div className="whitespace-nowrap text-[15px] font-bold tracking-tight sm:text-[17px]">
-              <span>INTLINK</span>
-              <span className="text-brand-500">swap</span>
+              <span>Interlink</span>
+              <span className="text-brand-500">Swap</span>
             </div>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">

@@ -102,7 +102,7 @@ describe('Cloudflare Workers desk', () => {
 
     const page = await worker.fetch(new Request('http://127.0.0.1/gate/intlink-owner'), env)
     expect(page.status).toBe(200)
-    expect(await page.text()).toContain('INTLINKswap')
+    expect(await page.text()).toContain('InterlinkSwap')
     expect(page.headers.get('content-type')).toContain('text/html')
   })
 })
@@ -112,7 +112,7 @@ function fakeEnv(): WorkerEnv {
     DESK: memoryKv(),
     ASSETS: {
       async fetch() {
-        return new Response('<!doctype html><title>INTLINKswap</title>', { headers: { 'content-type': 'text/html; charset=utf-8' } })
+        return new Response('<!doctype html><title>InterlinkSwap</title>', { headers: { 'content-type': 'text/html; charset=utf-8' } })
       },
     },
   }

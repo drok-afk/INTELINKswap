@@ -18,5 +18,5 @@ const app = createApp({
 })
 
 serve({ fetch: app.fetch, port, hostname }, (info) => {
-  console.log(`INTLINKswap listening on http://${info.address}:${info.port}`)
+  console.log(`InterlinkSwap listening on http://${info.address}:${info.port}`)
 })

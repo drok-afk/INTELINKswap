@@ -27,7 +27,7 @@ import { quoteExactIn, readTokenMeta, readV2Liquidity } from './lib/chain'
 
 const quotedOut = 10_000_000_000_000_000_000n
 
-describe('INTLINKswap UI', () => {
+describe('InterlinkSwap UI', () => {
   beforeEach(() => {
     localStorage.clear()
     sessionStorage.clear()
@@ -49,7 +49,7 @@ describe('INTLINKswap UI', () => {
 
   it('renders the original BSC swap shell without fabricated market numbers', async () => {
     render(<App />)
-    expect(screen.getByTestId('brand')).toHaveTextContent('INTLINKswap')
+    expect(screen.getByTestId('brand')).toHaveTextContent('InterlinkSwap')
     expect(screen.getByTestId('network-badge')).toHaveTextContent('BSC (BEP20)')
     expect(screen.getByRole('tab', { name: 'Swap' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: 'Perp' })).toBeInTheDocument()
