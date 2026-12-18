@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: intlinkswap
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: HOST=0.0.0.0 npm start
+    healthCheckPath: /
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      # Desk data (owner password hash, rate, receiving addresses, orders).
+      # Free plan: stored on the ephemeral disk and reset on redeploy/restart.
+      # Paid plan with a persistent disk: mount it at /var/data and set
+      # DATA_PATH=/var/data/intlinkswap-desk.json (see commented disk below).
+      - key: DATA_PATH
+        value: ./data/intlinkswap-desk.json
+      # Optional: lock the owner password from the environment instead of
+      # creating it on the first visit to /gate/intlink-owner.
+      - key: OWNER_ACCESS_CODE
+        sync: false
+      # Optional BSC RPC preferred by the browser build.
+      - key: VITE_BSC_RPC_URL
+        sync: false
+    # Optional persistent disk (paid instance types only; not on the free plan):
+    # disk:
+    #   name: intlinkswap-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
