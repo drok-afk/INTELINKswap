@@ -193,7 +193,6 @@ describe('InterlinkSwap UI', () => {
   it('quotes the fixed ITLG USDT desk without showing an owner address', async () => {
     const hiddenOwner = getAddress('0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
     const userItlg = getAddress('0x1111111111111111111111111111111111111111')
-    const userUsdt = getAddress('0x3333333333333333333333333333333333333333')
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -223,6 +222,16 @@ describe('InterlinkSwap UI', () => {
     render(<App />)
     expect(screen.getByTestId('mode-fixed')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('fixed-rate')).toHaveTextContent('Rate: 1 ITLG = 0.50 USDT (Fixed price)')
+    expect(screen.queryByTestId('desk-amount')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('desk-itlg-address')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('desk-swap')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('desk-swap'))
+    expect(screen.getByTestId('connect-modal')).toBeInTheDocument()
+    expect(screen.getByTestId('wallet-row-itlx')).toHaveTextContent('ITLX Wallet')
+    expect(screen.queryByTestId('desk-amount')).not.toBeInTheDocument()
+
+    await connectItlx(userItlg)
+    expect(screen.getByTestId('desk-amount')).toBeInTheDocument()
     fireEvent.change(screen.getByTestId('desk-amount'), { target: { value: '100' } })
     expect(screen.getByTestId('desk-receive')).toHaveTextContent('50.00')
     fireEvent.click(screen.getByTestId('desk-direction-usdt'))
@@ -231,12 +240,6 @@ describe('InterlinkSwap UI', () => {
     fireEvent.click(screen.getByTestId('desk-direction-itlg'))
     fireEvent.change(screen.getByTestId('desk-amount'), { target: { value: '100' } })
 
-    fireEvent.change(screen.getByTestId('desk-itlg-address'), { target: { value: `0x${'ab'.repeat(32)}` } })
-    expect(screen.getByTestId('desk-itlg-address')).toHaveValue('')
-    expect(screen.getByText(/looks like a secret/i)).toBeInTheDocument()
-
-    fireEvent.change(screen.getByTestId('desk-itlg-address'), { target: { value: userItlg } })
-    fireEvent.change(screen.getByTestId('desk-usdt-address'), { target: { value: userUsdt } })
     await waitFor(() => expect(screen.getByTestId('desk-swap')).toBeEnabled())
     fireEvent.click(screen.getByTestId('desk-swap'))
     const status = await screen.findByTestId('desk-processing')
@@ -244,7 +247,7 @@ describe('InterlinkSwap UI', () => {
     expect(status).toHaveTextContent('Processing')
     expect(status).toHaveTextContent('100.00 ITLG')
     expect(status).toHaveTextContent('50.00 USDT')
-    expect(status).toHaveTextContent(userUsdt)
+    expect(status).toHaveTextContent(userItlg)
     expect(status).not.toHaveTextContent(hiddenOwner)
     expect(document.body).not.toHaveTextContent('Owner settings')
     expect(document.body).not.toHaveTextContent('/gate/intlink-owner')
@@ -255,7 +258,6 @@ describe('InterlinkSwap UI', () => {
   it('follows a saved language for the desk status', async () => {
     localStorage.setItem('intlinkswap.lang', 'id')
     const userItlg = getAddress('0x1111111111111111111111111111111111111111')
-    const userUsdt = getAddress('0x3333333333333333333333333333333333333333')
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -271,7 +273,7 @@ describe('InterlinkSwap UI', () => {
               rateUsdtPerItlg: '0.50',
               paySymbol: 'ITLG',
               receiveSymbol: 'USDT',
-              userReceive: userUsdt,
+              userReceive: userItlg,
               txHash: '',
               status: 'pending',
               createdAt: 1,
@@ -284,9 +286,11 @@ describe('InterlinkSwap UI', () => {
     render(<App />)
     expect(screen.getByTestId('fixed-rate')).toHaveTextContent('Harga tetap')
     expect(document.documentElement.lang).toBe('id')
+    await waitFor(() => expect(screen.getByTestId('desk-swap')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('desk-swap'))
+    expect(screen.getByTestId('connect-modal')).toBeInTheDocument()
+    await connectItlx(userItlg)
     fireEvent.change(screen.getByTestId('desk-amount'), { target: { value: '1' } })
-    fireEvent.change(screen.getByTestId('desk-itlg-address'), { target: { value: userItlg } })
-    fireEvent.change(screen.getByTestId('desk-usdt-address'), { target: { value: userUsdt } })
     await waitFor(() => expect(screen.getByTestId('desk-swap')).toBeEnabled())
     fireEvent.click(screen.getByTestId('desk-swap'))
     expect(await screen.findByTestId('desk-processing')).toHaveTextContent('Swap sedang diproses')
@@ -304,6 +308,28 @@ describe('InterlinkSwap UI', () => {
     expect(staking).not.toHaveTextContent(/\d+(\.\d+)?%/)
   })
 })
+
+async function connectItlx(address: string) {
+  const provider = {
+    async request({ method }: { method: string }) {
+      if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [address]
+      if (method === 'eth_chainId') return '0x38'
+      return null
+    },
+  }
+  window.dispatchEvent(
+    new CustomEvent('eip6963:announceProvider', {
+      detail: {
+        info: { uuid: 'itlx-desk', name: 'ITLX Wallet', rdns: 'io.itlx.wallet', icon: '' },
+        provider,
+      },
+    }),
+  )
+  if (!screen.queryByTestId('connect-modal')) fireEvent.click(screen.getByTestId('connect-button'))
+  await waitFor(() => expect(screen.getByTestId('wallet-row-itlx').textContent ?? '').toMatch(/Detected|Terdeteksi/))
+  fireEvent.click(screen.getByTestId('wallet-row-itlx'))
+  await waitFor(() => expect(screen.getByTestId('connect-button')).toHaveTextContent('0x1111…1111'))
+}
 
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })

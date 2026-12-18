@@ -106,6 +106,42 @@ describe('owner desk server', () => {
     expect(foreign.status).toBe(403)
   })
 
+  it('opens the desk with a rate and a USDT address and no ITLG address', async () => {
+    const app = createApp({ dataPath: fresh(dirs) })
+    const setup = await app.request('http://127.0.0.1/api/auth/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: access }),
+    })
+    const cookie = cookiePair(setup, 'intlink_owner').split(';')[0] ?? ''
+    const saved = await app.request('http://127.0.0.1/api/owner/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ rateUsdtPerItlg: '0.50', usdtAddress: ownerUsdt, itlgAddress: '', itlgContract: '' }),
+    })
+    expect(saved.status).toBe(200)
+    const settings = (await saved.json()) as { usdtAddress: string; itlgAddress: string }
+    expect(settings.usdtAddress).toBe(ownerUsdt)
+    expect(settings.itlgAddress).toBe('')
+
+    const config = await app.request('http://127.0.0.1/api/public-config')
+    const published = (await config.json()) as { rateUsdtPerItlg: string; ready: boolean; hasItlgContract: boolean }
+    expect(Object.keys(published).sort()).toEqual(['hasItlgContract', 'rateUsdtPerItlg', 'ready'])
+    expect(published).toEqual({ rateUsdtPerItlg: '0.50', ready: true, hasItlgContract: false })
+    expect(JSON.stringify(published).toLowerCase()).not.toContain(ownerUsdt.toLowerCase())
+
+    const created = await app.request('http://127.0.0.1/api/orders', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ direction: 'itlg-to-usdt', amount: '100', walletAddress: userUsdt }),
+    })
+    expect(created.status).toBe(201)
+    const createdBody = (await created.json()) as { order: { amountOut: string; userReceive: string } }
+    expect(createdBody.order.amountOut).toBe('50.00')
+    expect(createdBody.order.userReceive).toBe(userUsdt)
+    expect(JSON.stringify(createdBody).toLowerCase()).not.toContain(ownerUsdt.toLowerCase())
+  })
+
   it('refuses setup when an access code is already configured', async () => {
     const app = createApp({ dataPath: fresh(dirs), env: { OWNER_ACCESS_CODE: 'env-unit-code' } })
     const setup = await app.request('http://127.0.0.1/api/auth/setup', {

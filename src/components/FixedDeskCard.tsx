@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import type { Address } from 'viem'
-import { useWallet } from '../context/WalletContext'
+import { useWallet, type SignerState } from '../context/WalletContext'
 import { publicClient, waitForTx } from '../lib/chain'
 import { shortError } from '../lib/errors'
 import { directionLabel, directionSymbols, formatDeskAmount, parseDeskAmount, type DeskDirection } from '../lib/fixedDesk'
 import { parseTokenAmount } from '../lib/format'
 import { useI18n } from '../lib/i18n'
 import { DEFAULT_RATE, formatRate, inversePerUsdt, quoteAtRate } from '../lib/rate'
-import { SECRET_ERROR, classifyAddressInput, looksLikeSecret } from '../lib/validation'
+import { SECRET_ERROR, looksLikeSecret } from '../lib/validation'
 import { sendErc20Transfer } from '../lib/wallet'
 
 type PublicConfig = { rateUsdtPerItlg: string; ready: boolean; hasItlgContract: boolean }
@@ -48,10 +48,6 @@ export function FixedDeskCard() {
   const wallet = useWallet()
   const [direction, setDirection] = useState<DeskDirection>('itlg-to-usdt')
   const [amountText, setAmountText] = useState('')
-  const [itlgAddress, setItlgAddress] = useState('')
-  const [usdtAddress, setUsdtAddress] = useState('')
-  const [itlgTouched, setItlgTouched] = useState(false)
-  const [usdtTouched, setUsdtTouched] = useState(false)
   const [config, setConfig] = useState<PublicConfig>({ rateUsdtPerItlg: DEFAULT_RATE, ready: false, hasItlgContract: false })
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -87,19 +83,13 @@ export function FixedDeskCard() {
     }
   }, [])
 
-  useEffect(() => {
-    if (!wallet.signer) return
-    if (!itlgTouched) setItlgAddress(wallet.signer.address)
-    if (!usdtTouched) setUsdtAddress(wallet.signer.address)
-  }, [itlgTouched, usdtTouched, wallet.signer])
-
+  const interlink = isInterlinkSigner(wallet.signer)
   const parsed = parseDeskAmount(amountText)
   const payout = parsed === null ? null : safeQuote(direction, parsed, config.rateUsdtPerItlg)
   const symbols = directionSymbols(direction)
-  const itlg = classifyAddressInput(itlgAddress)
-  const usdt = classifyAddressInput(usdtAddress)
   const inverse = inversePerUsdt(config.rateUsdtPerItlg)
-  const canSwap = config.ready && !busy && parsed !== null && parsed > 0n && payout !== null && payout > 0n && itlg.ok && usdt.ok
+  const amountReady = parsed !== null && parsed > 0n && payout !== null && payout > 0n
+  const canSwap = config.ready && !busy && (!interlink || amountReady)
 
   function onSecretAware(value: string, commit: (next: string) => void) {
     if (looksLikeSecret(value)) {
@@ -112,7 +102,12 @@ export function FixedDeskCard() {
   }
 
   async function onSwap() {
-    if (!itlg.ok || !usdt.ok || parsed === null || parsed <= 0n) {
+    if (!interlink || !wallet.signer) {
+      setError(null)
+      wallet.openConnect()
+      return
+    }
+    if (parsed === null || parsed <= 0n) {
       setError(t('desk.notReady'))
       return
     }
@@ -121,8 +116,8 @@ export function FixedDeskCard() {
     try {
       let txHash = ''
       const signer = wallet.signer
-      const sendOnChain = signer && (direction === 'usdt-to-itlg' || (direction === 'itlg-to-usdt' && config.hasItlgContract))
-      if (sendOnChain && signer) {
+      const sendOnChain = direction === 'usdt-to-itlg' || (direction === 'itlg-to-usdt' && config.hasItlgContract)
+      if (sendOnChain) {
         const targetResponse = await fetch('/api/swap-target', {
           method: 'POST',
           credentials: 'same-origin',
@@ -131,22 +126,25 @@ export function FixedDeskCard() {
         })
         const target = (await targetResponse.json().catch(() => null)) as { to?: string; token?: string; error?: string } | null
         if (!targetResponse.ok || !target?.to || !target.token) {
-          setError(target?.error || t('desk.notReady'))
-          return
-        }
-        const decimals = direction === 'usdt-to-itlg' ? 18 : await tokenDecimals(target.token)
-        const wei = parseTokenAmount(amountText, decimals)
-        if (wei === null || wei <= 0n) {
-          setError(t('desk.notReady'))
-          return
-        }
-        try {
-          const hash = await sendErc20Transfer(signer.provider, signer.address, target.token as Address, target.to as Address, wei)
-          await waitForTx(hash)
-          txHash = hash
-        } catch (sendError) {
-          setError(shortError(sendError))
-          return
+          if (direction !== 'itlg-to-usdt') {
+            setError(target?.error || t('desk.notReady'))
+            return
+          }
+        } else {
+          const decimals = direction === 'usdt-to-itlg' ? 18 : await tokenDecimals(target.token)
+          const wei = parseTokenAmount(amountText, decimals)
+          if (wei === null || wei <= 0n) {
+            setError(t('desk.notReady'))
+            return
+          }
+          try {
+            const hash = await sendErc20Transfer(signer.provider, signer.address, target.token as Address, target.to as Address, wei)
+            await waitForTx(hash)
+            txHash = hash
+          } catch (sendError) {
+            setError(shortError(sendError))
+            return
+          }
         }
       }
       const response = await fetch('/api/orders', {
@@ -156,8 +154,9 @@ export function FixedDeskCard() {
         body: JSON.stringify({
           direction,
           amount: amountText,
-          userItlg: itlg.address,
-          userUsdt: usdt.address,
+          walletAddress: signer.address,
+          userItlg: signer.address,
+          userUsdt: signer.address,
           txHash,
         }),
       })
@@ -221,32 +220,22 @@ export function FixedDeskCard() {
           </p>
         </div>
       )}
-      <AmountBox label={t('desk.pay')} symbol={symbols.pay} value={amountText} testId="desk-amount" onChange={(value) => onSecretAware(value, setAmountText)} />
-      <AmountBox
-        label={t('desk.receive')}
-        symbol={symbols.receive}
-        value={payout === null ? '' : formatDeskAmount(payout)}
-        testId="desk-receive"
-        readOnly
-      />
-      <Field
-        label={t('desk.itlgWallet')}
-        testId="desk-itlg-address"
-        value={itlgAddress}
-        onChange={(value) => {
-          setItlgTouched(true)
-          onSecretAware(value, setItlgAddress)
-        }}
-      />
-      <Field
-        label={t('desk.usdtWallet')}
-        testId="desk-usdt-address"
-        value={usdtAddress}
-        onChange={(value) => {
-          setUsdtTouched(true)
-          onSecretAware(value, setUsdtAddress)
-        }}
-      />
+      {interlink ? (
+        <>
+          <AmountBox label={t('desk.pay')} symbol={symbols.pay} value={amountText} testId="desk-amount" onChange={(value) => onSecretAware(value, setAmountText)} />
+          <AmountBox
+            label={t('desk.receive')}
+            symbol={symbols.receive}
+            value={payout === null ? '' : formatDeskAmount(payout)}
+            testId="desk-receive"
+            readOnly
+          />
+        </>
+      ) : (
+        <p data-testid="desk-connect-hint" className="mt-3 text-sm text-muted">
+          {t('desk.connectInterlink')}
+        </p>
+      )}
       {error && <p className="mt-3 text-sm text-rose-600">{error}</p>}
       <button
         type="button"
@@ -260,6 +249,12 @@ export function FixedDeskCard() {
       <p className="mt-3 text-xs leading-5 text-muted">{t('desk.nonCustodial')}</p>
     </section>
   )
+}
+
+function isInterlinkSigner(signer: SignerState | null): boolean {
+  if (!signer) return false
+  if (signer.catalogId === 'itlx') return true
+  return /itlx|interlink/i.test(`${signer.walletName} ${signer.rdns ?? ''}`)
 }
 
 function safeQuote(direction: DeskDirection, amount: bigint, rate: string): bigint | null {
@@ -332,20 +327,3 @@ function AmountBox({
   )
 }
 
-function Field({ label, value, onChange, testId }: { label: string; value: string; onChange: (value: string) => void; testId: string }) {
-  return (
-    <label className="mt-3 block">
-      <span className="text-xs font-semibold text-muted">{label}</span>
-      <input
-        data-testid={testId}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder="0x…"
-        autoComplete="off"
-        autoCorrect="off"
-        spellCheck={false}
-        className="mt-1 w-full rounded-2xl border border-line bg-white px-3 py-2.5 font-mono text-sm outline-none focus:border-brand-500"
-      />
-    </label>
-  )
-}

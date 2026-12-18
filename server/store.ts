@@ -98,6 +98,13 @@ function publicAddress(value: unknown): Address | null {
   return parsed.ok ? parsed.address : null
 }
 
+function optionalAddress(value: unknown): { ok: true; address: string } | { ok: false } {
+  if (value === undefined || value === null || value === '') return { ok: true, address: '' }
+  if (typeof value !== 'string' || !value.trim()) return { ok: true, address: '' }
+  const address = publicAddress(value)
+  return address ? { ok: true, address } : { ok: false }
+}
+
 function txHashOf(value: unknown): { ok: true; hash: string } | { ok: false; error: string } {
   if (value === undefined || value === null || value === '') return { ok: true, hash: '' }
   if (typeof value !== 'string') return { ok: false, error: 'Enter a transaction hash or leave it blank.' }
@@ -245,9 +252,10 @@ export class DeskStore {
         return { ok: false, status: 400 as const, error: 'Enter a positive rate with at most 8 decimal places.' }
       }
       const usdt = publicAddress(body.usdtAddress)
-      const itlg = publicAddress(body.itlgAddress)
       if (!usdt) return { ok: false, status: 400 as const, error: 'Enter the public USDT (BEP20) receiving address.' }
-      if (!itlg) return { ok: false, status: 400 as const, error: 'Enter the public ITLG receiving address.' }
+      const itlgRaw = typeof body.itlgAddress === 'string' ? body.itlgAddress.trim() : ''
+      const itlg = itlgRaw ? publicAddress(itlgRaw) : ''
+      if (itlgRaw && !itlg) return { ok: false, status: 400 as const, error: 'Enter a public ITLG receiving address, or leave it blank.' }
       const contractRaw = typeof body.itlgContract === 'string' ? body.itlgContract.trim() : ''
       const contract = contractRaw ? publicAddress(contractRaw) : null
       if (contractRaw && !contract) return { ok: false, status: 400 as const, error: 'Enter a public ITLG token contract, or leave it blank.' }
@@ -255,7 +263,7 @@ export class DeskStore {
         ...state,
         rateUsdtPerItlg: formatRate(body.rateUsdtPerItlg),
         usdtAddress: usdt,
-        itlgAddress: itlg,
+        itlgAddress: itlg || '',
         itlgContract: contract ?? '',
       }
       await this.commit(next)
@@ -282,9 +290,15 @@ export class DeskStore {
         return { ok: false, status: 400 as const, error: 'The rate is not available.' }
       }
       if (payout <= 0n) return { ok: false, status: 400 as const, error: 'That amount is too small for this rate.' }
-      const userItlg = publicAddress(body.userItlg)
-      const userUsdt = publicAddress(body.userUsdt)
-      if (!userItlg || !userUsdt) return { ok: false, status: 400 as const, error: 'Enter the public InterLink / ITLG address and the public USDT address.' }
+      const walletAddress = optionalAddress(body.walletAddress)
+      const postedItlg = optionalAddress(body.userItlg)
+      const postedUsdt = optionalAddress(body.userUsdt)
+      if (!walletAddress.ok || !postedItlg.ok || !postedUsdt.ok) {
+        return { ok: false, status: 400 as const, error: 'Connect the InterLink wallet and use its public address.' }
+      }
+      const userUsdt = postedUsdt.address || walletAddress.address
+      const userItlg = postedItlg.address || walletAddress.address
+      if (!userUsdt) return { ok: false, status: 400 as const, error: 'Connect the InterLink wallet before recording the order.' }
       const hash = txHashOf(body.txHash)
       if (!hash.ok) return { ok: false, status: 400 as const, error: hash.error }
       const symbols = direction === 'itlg-to-usdt' ? { pay: 'ITLG' as const, receive: 'USDT' as const } : { pay: 'USDT' as const, receive: 'ITLG' as const }
@@ -296,7 +310,7 @@ export class DeskStore {
         rateUsdtPerItlg: formatRate(state.rateUsdtPerItlg),
         paySymbol: symbols.pay,
         receiveSymbol: symbols.receive,
-        userReceive: symbols.receive === 'USDT' ? userUsdt : userItlg,
+        userReceive: symbols.receive === 'USDT' ? userUsdt : userItlg || userUsdt,
         userItlg,
         userUsdt,
         txHash: hash.hash,
@@ -345,7 +359,7 @@ export class DeskStore {
   }
 
   private ready(state: DeskState): boolean {
-    return parseRate(state.rateUsdtPerItlg) !== null && publicAddress(state.usdtAddress) !== null && publicAddress(state.itlgAddress) !== null
+    return parseRate(state.rateUsdtPerItlg) !== null && publicAddress(state.usdtAddress) !== null
   }
 
   private async accessRecord(): Promise<AccessRecord | null> {
