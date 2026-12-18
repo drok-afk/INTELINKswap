@@ -11,3 +11,5 @@ playwright-report
 .vite
 *.tsbuildinfo
 data/
+.wrangler
+dist-worker
