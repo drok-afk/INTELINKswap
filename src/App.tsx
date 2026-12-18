@@ -100,7 +100,7 @@ function Shell() {
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-30 border-b border-line/80 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center gap-2 px-3 py-3 sm:gap-3 sm:px-4">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-3 py-3 sm:flex-nowrap sm:gap-3 sm:px-4">
           <div className="flex items-center gap-2" data-testid="brand">
             <Logo className="h-8 w-8 shrink-0 sm:h-9 sm:w-9" />
             <div className="whitespace-nowrap text-[15px] font-bold tracking-tight sm:text-[17px]">
@@ -108,7 +108,7 @@ function Shell() {
               <span className="text-brand-500">Swap</span>
             </div>
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="ml-auto flex max-w-full items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               data-testid="network-badge"
@@ -139,7 +139,7 @@ function Shell() {
           </div>
         </div>
         <div className="mx-auto flex max-w-6xl items-end gap-2 px-3">
-          <div role="tablist" aria-label="Sections" className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+          <div role="tablist" aria-label="Sections" className="flex min-w-0 flex-1 items-end justify-between sm:justify-start sm:gap-1">
             {TAB_IDS.map((id) => (
               <button
                 key={id}
@@ -148,7 +148,7 @@ function Shell() {
                 aria-selected={tab === id}
                 data-testid={`tab-${id}`}
                 onClick={() => setTab(id)}
-                className={`shrink-0 border-b-2 px-2 py-3 text-[13px] font-semibold sm:px-3 sm:text-sm ${
+                className={`min-w-0 border-b-2 px-0.5 py-3 text-center text-[11px] font-semibold leading-none tracking-tight sm:px-3 sm:text-sm sm:tracking-normal ${
                   tab === id ? 'border-brand-500 text-brand-500' : 'border-transparent text-muted'
                 }`}
               >
