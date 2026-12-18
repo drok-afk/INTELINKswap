@@ -83,13 +83,13 @@ export function FixedDeskCard() {
     }
   }, [])
 
-  const interlink = isInterlinkSigner(wallet.signer)
+  const connected = direction === 'usdt-to-itlg' ? Boolean(wallet.signer) : isInterlinkSigner(wallet.signer)
   const parsed = parseDeskAmount(amountText)
   const payout = parsed === null ? null : safeQuote(direction, parsed, config.rateUsdtPerItlg)
   const symbols = directionSymbols(direction)
   const inverse = inversePerUsdt(config.rateUsdtPerItlg)
   const amountReady = parsed !== null && parsed > 0n && payout !== null && payout > 0n
-  const canSwap = config.ready && !busy && (!interlink || amountReady)
+  const canSwap = config.ready && !busy && (!connected || amountReady)
 
   function onSecretAware(value: string, commit: (next: string) => void) {
     if (looksLikeSecret(value)) {
@@ -102,7 +102,7 @@ export function FixedDeskCard() {
   }
 
   async function onSwap() {
-    if (!interlink || !wallet.signer) {
+    if (!connected || !wallet.signer) {
       setError(null)
       wallet.openConnect()
       return
@@ -220,7 +220,7 @@ export function FixedDeskCard() {
           </p>
         </div>
       )}
-      {interlink ? (
+      {connected ? (
         <>
           <AmountBox label={t('desk.pay')} symbol={symbols.pay} value={amountText} testId="desk-amount" onChange={(value) => onSecretAware(value, setAmountText)} />
           <AmountBox
@@ -233,7 +233,7 @@ export function FixedDeskCard() {
         </>
       ) : (
         <p data-testid="desk-connect-hint" className="mt-3 text-sm text-muted">
-          {t('desk.connectInterlink')}
+          {direction === 'usdt-to-itlg' ? t('desk.connectWallet') : t('desk.connectInterlink')}
         </p>
       )}
       {error && <p className="mt-3 text-sm text-rose-600">{error}</p>}

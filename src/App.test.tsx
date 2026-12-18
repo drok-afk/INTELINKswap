@@ -255,6 +255,49 @@ describe('InterlinkSwap UI', () => {
     expect(screen.queryByTestId('desk-owner-address')).not.toBeInTheDocument()
   })
 
+  it('asks a USDT swap to connect a BEP20 wallet before amount entry', async () => {
+    const hiddenOwner = getAddress('0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+    const walletAddress = getAddress('0x2222222222222222222222222222222222222222')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/api/public-config')) return json({ rateUsdtPerItlg: '0.50', ready: true, hasItlgContract: false })
+        return json({ pairs: [] })
+      }),
+    )
+    render(<App />)
+    fireEvent.click(screen.getByTestId('desk-direction-usdt'))
+    expect(screen.getByTestId('desk-connect-hint')).toHaveTextContent('Connect your wallet')
+    expect(screen.queryByTestId('desk-amount')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByTestId('desk-swap')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('desk-swap'))
+    expect(screen.getByTestId('connect-modal')).toBeInTheDocument()
+    expect(screen.getByTestId('wallet-row-metamask')).toHaveTextContent('MetaMask')
+    expect(screen.queryByTestId('desk-amount')).not.toBeInTheDocument()
+    expect(document.querySelector('input[type="password"]')).toBeNull()
+    expect(screen.queryByLabelText(/seed phrase|mnemonic|private key/i)).toBeNull()
+
+    await connectWallet({
+      address: walletAddress,
+      uuid: 'metamask-desk',
+      name: 'MetaMask',
+      rdns: 'io.metamask',
+      row: 'wallet-row-metamask',
+      short: '0x2222…2222',
+    })
+    expect(screen.getByTestId('desk-amount')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('desk-amount'), { target: { value: '50' } })
+    expect(screen.getByTestId('desk-receive')).toHaveTextContent('100.00')
+    expect(document.body).not.toHaveTextContent(hiddenOwner)
+
+    fireEvent.click(screen.getByTestId('desk-direction-itlg'))
+    expect(screen.queryByTestId('desk-amount')).not.toBeInTheDocument()
+    expect(screen.getByTestId('desk-connect-hint')).toHaveTextContent('Connect your InterLink wallet')
+    fireEvent.click(screen.getByTestId('desk-swap'))
+    expect(screen.getByTestId('connect-modal')).toBeInTheDocument()
+  })
+
   it('follows a saved language for the desk status', async () => {
     localStorage.setItem('intlinkswap.lang', 'id')
     const userItlg = getAddress('0x1111111111111111111111111111111111111111')
@@ -310,9 +353,22 @@ describe('InterlinkSwap UI', () => {
 })
 
 async function connectItlx(address: string) {
+  await connectWallet({
+    address,
+    uuid: 'itlx-desk',
+    name: 'ITLX Wallet',
+    rdns: 'io.itlx.wallet',
+    row: 'wallet-row-itlx',
+    short: '0x1111…1111',
+  })
+}
+
+async function connectWallet(options: { address: string; uuid: string; name: string; rdns: string; row: string; short: string }) {
+  const requested: string[] = []
   const provider = {
     async request({ method }: { method: string }) {
-      if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [address]
+      requested.push(method)
+      if (method === 'eth_requestAccounts' || method === 'eth_accounts') return [options.address]
       if (method === 'eth_chainId') return '0x38'
       return null
     },
@@ -320,15 +376,16 @@ async function connectItlx(address: string) {
   window.dispatchEvent(
     new CustomEvent('eip6963:announceProvider', {
       detail: {
-        info: { uuid: 'itlx-desk', name: 'ITLX Wallet', rdns: 'io.itlx.wallet', icon: '' },
+        info: { uuid: options.uuid, name: options.name, rdns: options.rdns, icon: '' },
         provider,
       },
     }),
   )
   if (!screen.queryByTestId('connect-modal')) fireEvent.click(screen.getByTestId('connect-button'))
-  await waitFor(() => expect(screen.getByTestId('wallet-row-itlx').textContent ?? '').toMatch(/Detected|Terdeteksi/))
-  fireEvent.click(screen.getByTestId('wallet-row-itlx'))
-  await waitFor(() => expect(screen.getByTestId('connect-button')).toHaveTextContent('0x1111…1111'))
+  await waitFor(() => expect(screen.getByTestId(options.row).textContent ?? '').toMatch(/Detected|Terdeteksi/))
+  fireEvent.click(screen.getByTestId(options.row))
+  await waitFor(() => expect(screen.getByTestId('connect-button')).toHaveTextContent(options.short))
+  expect(requested).toContain('eth_requestAccounts')
 }
 
 function json(body: unknown): Response {
