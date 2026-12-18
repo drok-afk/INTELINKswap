@@ -6,6 +6,7 @@ import { shortError } from '../lib/errors'
 import { directionLabel, directionSymbols, formatDeskAmount, parseDeskAmount, type DeskDirection } from '../lib/fixedDesk'
 import { parseTokenAmount } from '../lib/format'
 import { useI18n } from '../lib/i18n'
+import { TokenIcon } from './TokenIcon'
 import { DEFAULT_RATE, formatRate, inversePerUsdt, quoteAtRate } from '../lib/rate'
 import { SECRET_ERROR, looksLikeSecret } from '../lib/validation'
 import { sendErc20Transfer } from '../lib/wallet'
@@ -343,7 +344,13 @@ function AmountBox({
             className="w-full bg-transparent text-2xl font-semibold outline-none"
           />
         )}
-        <span className="shrink-0 text-sm font-semibold">{symbol}</span>
+        <span
+          data-testid={`token-pill-${symbol}`}
+          className="flex shrink-0 items-center gap-2 rounded-full bg-white py-1 pl-1 pr-3 font-semibold shadow-sm ring-1 ring-black/5"
+        >
+          <TokenIcon token={{ symbol, address: symbol }} size="sm" />
+          <span className="text-sm">{symbol}</span>
+        </span>
       </span>
     </label>
   )
