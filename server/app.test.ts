@@ -130,6 +130,52 @@ describe('owner desk server', () => {
     expect(published).toEqual({ rateUsdtPerItlg: '0.50', ready: true, hasItlgContract: false })
     expect(JSON.stringify(published).toLowerCase()).not.toContain(ownerUsdt.toLowerCase())
 
+    const missing = await app.request('http://127.0.0.1/api/itlg-receive')
+    expect(missing.status).toBe(409)
+    expect(JSON.stringify(await missing.json()).toLowerCase()).not.toContain(ownerUsdt.toLowerCase())
+
+    const refused = await app.request('http://127.0.0.1/api/orders', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ direction: 'itlg-to-usdt', amount: '100', walletAddress: userUsdt }),
+    })
+    expect(refused.status).toBe(409)
+
+    const usdtOrder = await app.request('http://127.0.0.1/api/orders', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ direction: 'usdt-to-itlg', amount: '50', walletAddress: userUsdt, userItlg, userUsdt }),
+    })
+    expect(usdtOrder.status).toBe(201)
+    const usdtBody = (await usdtOrder.json()) as { order: { amountOut: string; userReceive: string } }
+    expect(usdtBody.order.amountOut).toBe('100.00')
+    expect(usdtBody.order.userReceive).toBe(userItlg)
+    expect(JSON.stringify(usdtBody).toLowerCase()).not.toContain(ownerUsdt.toLowerCase())
+
+    const usdtTarget = await app.request('http://127.0.0.1/api/swap-target', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ direction: 'usdt-to-itlg' }),
+    })
+    expect(usdtTarget.status).toBe(200)
+    const usdtTargetBody = (await usdtTarget.json()) as { to: string; token: string }
+    expect(usdtTargetBody.to).toBe(ownerUsdt)
+    expect(usdtTargetBody.token).toBe(getAddress('0x55d398326f99059fF775485246999027B3197955'))
+
+    const savedItlg = await app.request('http://127.0.0.1/api/owner/settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ rateUsdtPerItlg: '0.50', usdtAddress: ownerUsdt, itlgAddress: ownerItlg, itlgContract: '' }),
+    })
+    expect(savedItlg.status).toBe(200)
+    const receive = await app.request('http://127.0.0.1/api/itlg-receive')
+    expect(receive.status).toBe(200)
+    const receiveBody = (await receive.json()) as { ready: boolean }
+    expect(Object.keys(receiveBody)).toEqual(['ready'])
+    expect(receiveBody).toEqual({ ready: true })
+    expect(JSON.stringify(receiveBody).toLowerCase()).not.toContain(ownerUsdt.toLowerCase())
+    expect(JSON.stringify(receiveBody).toLowerCase()).not.toContain(ownerItlg.toLowerCase())
+
     const created = await app.request('http://127.0.0.1/api/orders', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

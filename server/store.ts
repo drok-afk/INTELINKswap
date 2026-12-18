@@ -279,6 +279,9 @@ export class DeskStore {
       const body = input as Record<string, unknown>
       const direction = directionOf(body.direction)
       if (!direction) return { ok: false, status: 400 as const, error: 'Choose ITLG to USDT or USDT to ITLG.' }
+      if (direction === 'itlg-to-usdt' && !publicAddress(state.itlgAddress)) {
+        return { ok: false, status: 409 as const, error: 'The desk is not ready for ITLG.' }
+      }
       if (typeof body.amount !== 'string') return { ok: false, status: 400 as const, error: 'Enter an amount.' }
       if (looksLikeSecret(body.amount)) return { ok: false, status: 400 as const, error: SECRET_ERROR }
       const amount = parseTokenAmount(body.amount, DESK_SCALE)
@@ -342,6 +345,13 @@ export class DeskStore {
       await this.commit({ ...state, orders })
       return { ok: true as const, value: next }
     })
+  }
+
+  async itlgReceive(): Promise<Failure | Success<{ ready: true }>> {
+    const state = await this.loaded()
+    const address = publicAddress(state.itlgAddress)
+    if (!address) return { ok: false, status: 409, error: 'The desk is not ready for ITLG.' }
+    return { ok: true, value: { ready: true } }
   }
 
   async swapTarget(direction: DeskDirection): Promise<Failure | Success<{ to: Address; token: Address }>> {

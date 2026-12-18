@@ -58,6 +58,14 @@ describe('Cloudflare Workers desk', () => {
     expect(publishedText).not.toContain(ownerUsdt.toLowerCase())
     expect(publishedText).not.toContain(ownerItlg.toLowerCase())
 
+    const receive = await worker.fetch(new Request('http://127.0.0.1/api/itlg-receive'), env)
+    expect(receive.status).toBe(200)
+    const receiveBody = (await receive.json()) as { ready: boolean }
+    expect(receiveBody).toEqual({ ready: true })
+    const receiveText = JSON.stringify(receiveBody).toLowerCase()
+    expect(receiveText).not.toContain(ownerUsdt.toLowerCase())
+    expect(receiveText).not.toContain(ownerItlg.toLowerCase())
+
     const login = await worker.fetch(
       new Request('http://127.0.0.1/api/auth/login', {
         method: 'POST',

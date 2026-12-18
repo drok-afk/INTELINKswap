@@ -91,6 +91,12 @@ export function createApi(store: DeskStore) {
     return c.json({ order: result.value }, 201)
   })
 
+  app.get('/api/itlg-receive', async (c) => {
+    const result = await store.itlgReceive()
+    if (!result.ok) return c.json({ error: result.error }, result.status)
+    return c.json(result.value)
+  })
+
   app.post('/api/swap-target', async (c) => {
     if (!originAllowed(c)) return c.json({ error: 'The request origin was rejected.' }, 403)
     const body = await readBody(c)

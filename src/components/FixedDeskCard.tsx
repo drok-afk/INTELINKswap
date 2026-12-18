@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Address } from 'viem'
 import { useWallet, type SignerState } from '../context/WalletContext'
-import { publicClient, waitForTx } from '../lib/chain'
+import { waitForTx } from '../lib/chain'
 import { shortError } from '../lib/errors'
 import { directionLabel, directionSymbols, formatDeskAmount, parseDeskAmount, type DeskDirection } from '../lib/fixedDesk'
 import { parseTokenAmount } from '../lib/format'
@@ -25,24 +25,6 @@ type PublicOrder = {
   createdAt: number
 }
 
-const decimalsAbi = [
-  { type: 'function', name: 'decimals', stateMutability: 'view', inputs: [], outputs: [{ type: 'uint8' }] },
-] as const
-
-async function tokenDecimals(token: string): Promise<number> {
-  try {
-    const value = await publicClient.readContract({
-      address: token as Address,
-      abi: decimalsAbi,
-      functionName: 'decimals',
-    })
-    const decimals = Number(value)
-    return Number.isInteger(decimals) && decimals >= 0 && decimals <= 36 ? decimals : 18
-  } catch {
-    return 18
-  }
-}
-
 export function FixedDeskCard() {
   const { t } = useI18n()
   const wallet = useWallet()
@@ -53,6 +35,7 @@ export function FixedDeskCard() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [order, setOrder] = useState<PublicOrder | null>(null)
+  const [itlgView, setItlgView] = useState(false)
 
   useEffect(() => {
     let stop = false
@@ -89,7 +72,7 @@ export function FixedDeskCard() {
   const symbols = directionSymbols(direction)
   const inverse = inversePerUsdt(config.rateUsdtPerItlg)
   const amountReady = parsed !== null && parsed > 0n && payout !== null && payout > 0n
-  const canSwap = config.ready && !busy && (!connected || amountReady)
+  const canSwap = config.ready && !busy && (direction === 'itlg-to-usdt' || !connected || amountReady)
 
   function onSecretAware(value: string, commit: (next: string) => void) {
     if (looksLikeSecret(value)) {
@@ -101,7 +84,75 @@ export function FixedDeskCard() {
     setError(null)
   }
 
+  async function openItlgView() {
+    setBusy(true)
+    setError(null)
+    try {
+      const response = await fetch('/api/itlg-receive', { credentials: 'same-origin' })
+      const body = (await response.json().catch(() => null)) as { ready?: boolean; error?: string } | null
+      if (!response.ok || body?.ready !== true) {
+        setItlgView(false)
+        setError(t('desk.itlgNotReady'))
+        return
+      }
+      setItlgView(true)
+    } catch (loadError) {
+      setError(shortError(loadError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function onCekSwap() {
+    if (!itlgView) {
+      setError(t('desk.itlgNotReady'))
+      return
+    }
+    if (!isInterlinkSigner(wallet.signer) || !wallet.signer) {
+      setError(null)
+      wallet.openConnect()
+      return
+    }
+    if (parsed === null || parsed <= 0n) {
+      setError(t('desk.notReady'))
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const signer = wallet.signer
+      const response = await fetch('/api/orders', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          direction: 'itlg-to-usdt',
+          amount: amountText,
+          walletAddress: signer.address,
+          userItlg: signer.address,
+          userUsdt: signer.address,
+          txHash: '',
+        }),
+      })
+      const body = (await response.json().catch(() => null)) as { order?: PublicOrder; error?: string } | null
+      if (!response.ok || !body?.order) {
+        setError(body?.error || 'The order was not recorded.')
+        return
+      }
+      setOrder(body.order)
+      setItlgView(false)
+    } catch (swapError) {
+      setError(shortError(swapError))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function onSwap() {
+    if (direction === 'itlg-to-usdt') {
+      await openItlgView()
+      return
+    }
     if (!connected || !wallet.signer) {
       setError(null)
       wallet.openConnect()
@@ -116,7 +167,7 @@ export function FixedDeskCard() {
     try {
       let txHash = ''
       const signer = wallet.signer
-      const sendOnChain = direction === 'usdt-to-itlg' || (direction === 'itlg-to-usdt' && config.hasItlgContract)
+      const sendOnChain = direction === 'usdt-to-itlg'
       if (sendOnChain) {
         const targetResponse = await fetch('/api/swap-target', {
           method: 'POST',
@@ -126,25 +177,21 @@ export function FixedDeskCard() {
         })
         const target = (await targetResponse.json().catch(() => null)) as { to?: string; token?: string; error?: string } | null
         if (!targetResponse.ok || !target?.to || !target.token) {
-          if (direction !== 'itlg-to-usdt') {
-            setError(target?.error || t('desk.notReady'))
-            return
-          }
-        } else {
-          const decimals = direction === 'usdt-to-itlg' ? 18 : await tokenDecimals(target.token)
-          const wei = parseTokenAmount(amountText, decimals)
-          if (wei === null || wei <= 0n) {
-            setError(t('desk.notReady'))
-            return
-          }
-          try {
-            const hash = await sendErc20Transfer(signer.provider, signer.address, target.token as Address, target.to as Address, wei)
-            await waitForTx(hash)
-            txHash = hash
-          } catch (sendError) {
-            setError(shortError(sendError))
-            return
-          }
+          setError(target?.error || t('desk.notReady'))
+          return
+        }
+        const wei = parseTokenAmount(amountText, 18)
+        if (wei === null || wei <= 0n) {
+          setError(t('desk.notReady'))
+          return
+        }
+        try {
+          const hash = await sendErc20Transfer(signer.provider, signer.address, target.token as Address, target.to as Address, wei)
+          await waitForTx(hash)
+          txHash = hash
+        } catch (sendError) {
+          setError(shortError(sendError))
+          return
         }
       }
       const response = await fetch('/api/orders', {
@@ -177,20 +224,40 @@ export function FixedDeskCard() {
     <section data-testid="fixed-desk" className="rounded-3xl bg-white p-4 shadow-card ring-1 ring-black/5">
       <h1 className="text-lg font-semibold">{t('desk.title')}</h1>
       <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2">
-        <DirectionButton testId="desk-direction-itlg" pressed={direction === 'itlg-to-usdt'} onClick={() => setDirection('itlg-to-usdt')}>
+        <DirectionButton
+          testId="desk-direction-itlg"
+          pressed={direction === 'itlg-to-usdt'}
+          onClick={() => {
+            setDirection('itlg-to-usdt')
+            setItlgView(false)
+            setError(null)
+          }}
+        >
           {t('desk.itlgToUsdt')}
         </DirectionButton>
         <button
           type="button"
           aria-label={t('desk.switchDirection')}
-          onClick={() => setDirection((current) => (current === 'itlg-to-usdt' ? 'usdt-to-itlg' : 'itlg-to-usdt'))}
+          onClick={() => {
+            setDirection((current) => (current === 'itlg-to-usdt' ? 'usdt-to-itlg' : 'itlg-to-usdt'))
+            setItlgView(false)
+            setError(null)
+          }}
           className="grid h-9 w-9 place-items-center rounded-xl border border-line bg-white text-brand-500"
         >
           <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" aria-hidden="true">
             <path d="M4 7h12M13 4l3 3-3 3M16 13H4M7 10l-3 3 3 3" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </button>
-        <DirectionButton testId="desk-direction-usdt" pressed={direction === 'usdt-to-itlg'} onClick={() => setDirection('usdt-to-itlg')}>
+        <DirectionButton
+          testId="desk-direction-usdt"
+          pressed={direction === 'usdt-to-itlg'}
+          onClick={() => {
+            setDirection('usdt-to-itlg')
+            setItlgView(false)
+            setError(null)
+          }}
+        >
           {t('desk.usdtToItlg')}
         </DirectionButton>
       </div>
@@ -220,7 +287,19 @@ export function FixedDeskCard() {
           </p>
         </div>
       )}
-      {connected ? (
+      {direction === 'itlg-to-usdt' && itlgView ? (
+        <div data-testid="itlg-swap-view" className="mt-3 rounded-2xl bg-mist px-3 py-3">
+          <p className="text-sm leading-6 text-ink">{t('desk.sendItlg')}</p>
+          <AmountBox label={t('desk.pay')} symbol="ITLG" value={amountText} testId="desk-amount" onChange={(value) => onSecretAware(value, setAmountText)} />
+          <AmountBox
+            label={t('desk.receive')}
+            symbol="USDT"
+            value={payout === null ? '' : formatDeskAmount(payout)}
+            testId="desk-receive"
+            readOnly
+          />
+        </div>
+      ) : direction === 'usdt-to-itlg' && connected ? (
         <>
           <AmountBox label={t('desk.pay')} symbol={symbols.pay} value={amountText} testId="desk-amount" onChange={(value) => onSecretAware(value, setAmountText)} />
           <AmountBox
@@ -231,21 +310,33 @@ export function FixedDeskCard() {
             readOnly
           />
         </>
-      ) : (
+      ) : direction === 'usdt-to-itlg' ? (
         <p data-testid="desk-connect-hint" className="mt-3 text-sm text-muted">
-          {direction === 'usdt-to-itlg' ? t('desk.connectWallet') : t('desk.connectInterlink')}
+          {t('desk.connectWallet')}
         </p>
-      )}
+      ) : null}
       {error && <p className="mt-3 text-sm text-rose-600">{error}</p>}
-      <button
-        type="button"
-        data-testid="desk-swap"
-        disabled={!canSwap}
-        onClick={() => void onSwap()}
-        className="mt-4 h-11 w-full rounded-2xl bg-brand-500 text-sm font-semibold text-white disabled:bg-brand-100 disabled:text-brand-700"
-      >
-        {busy ? t('desk.swapBusy') : t('desk.swap')}
-      </button>
+      {direction === 'itlg-to-usdt' && itlgView ? (
+        <button
+          type="button"
+          data-testid="desk-cek-swap"
+          disabled={busy || !amountReady}
+          onClick={() => void onCekSwap()}
+          className="mt-4 h-11 w-full rounded-2xl bg-brand-500 text-sm font-semibold text-white disabled:bg-brand-100 disabled:text-brand-700"
+        >
+          {busy ? t('desk.swapBusy') : t('desk.cekSwap')}
+        </button>
+      ) : (
+        <button
+          type="button"
+          data-testid="desk-swap"
+          disabled={!canSwap}
+          onClick={() => void onSwap()}
+          className="mt-4 h-11 w-full rounded-2xl bg-brand-500 text-sm font-semibold text-white disabled:bg-brand-100 disabled:text-brand-700"
+        >
+          {busy ? t('desk.swapBusy') : t('desk.swap')}
+        </button>
+      )}
       <p className="mt-3 text-xs leading-5 text-muted">{t('desk.nonCustodial')}</p>
     </section>
   )
