@@ -3,6 +3,14 @@ import { getAddress } from 'viem'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { WBNB, USDT } from './lib/constants'
 
+vi.mock('./lib/wallet', async () => {
+  const actual = await vi.importActual<typeof import('./lib/wallet')>('./lib/wallet')
+  return {
+    ...actual,
+    sendErc20Transfer: vi.fn(async () => `0x${'ab'.repeat(32)}`),
+  }
+})
+
 vi.mock('./lib/chain', () => ({
   fetchPortfolio: vi.fn(async () => ({ native: 0n, tokens: {} })),
   quoteExactIn: vi.fn(async () => null),
@@ -24,6 +32,7 @@ vi.mock('./lib/chain', () => ({
 
 import { App } from './App'
 import { quoteExactIn, readTokenMeta, readV2Liquidity } from './lib/chain'
+import { sendErc20Transfer } from './lib/wallet'
 
 const quotedOut = 10_000_000_000_000_000_000n
 
@@ -44,6 +53,7 @@ describe('InterlinkSwap UI', () => {
       usdtReserveToken: null,
       usdtReserveUsdt: null,
     })
+    vi.mocked(sendErc20Transfer).mockClear()
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
   })
 
@@ -223,31 +233,33 @@ describe('InterlinkSwap UI', () => {
     render(<App />)
     expect(screen.getByTestId('mode-fixed')).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByTestId('fixed-rate')).toHaveTextContent('Rate: 1 ITLG = 0.50 USDT (Fixed price)')
-    expect(screen.queryByTestId('desk-amount')).not.toBeInTheDocument()
-    expect(screen.getByTestId('desk-swap')).toHaveTextContent('Swap')
-    await waitFor(() => expect(screen.getByTestId('desk-swap')).toBeEnabled())
-    fireEvent.click(screen.getByTestId('desk-swap'))
-    expect(await screen.findByTestId('itlg-swap-view')).toBeInTheDocument()
+    expect(screen.getByTestId('desk-amount')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('desk-amount'), { target: { value: '100' } })
+    expect(screen.getByTestId('desk-amount')).toHaveValue('100')
+    expect(screen.getByTestId('desk-receive')).toHaveTextContent('50.00')
     expect(screen.getByText(/cannot pull ITLG from your wallet/i)).toBeInTheDocument()
-    expect(screen.getByTestId('desk-cek-swap')).toHaveTextContent('Cek Swap')
-    expect(screen.queryByTestId('desk-swap')).not.toBeInTheDocument()
-    expect(screen.queryByTestId('connect-modal')).not.toBeInTheDocument()
+    expect(screen.getByTestId('desk-action')).toHaveTextContent('Connect your InterLink wallet')
+    expect(document.body).not.toHaveTextContent('Cek Swap')
+    expect(document.body).not.toHaveTextContent('Periksa harga')
+    await waitFor(() => expect(screen.getByTestId('desk-action')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('desk-action'))
+    expect(screen.getByTestId('connect-modal')).toBeInTheDocument()
     expect(document.body).not.toHaveTextContent(hiddenOwner)
     expect(document.body).not.toHaveTextContent(hiddenOwner.toLowerCase())
     expect(document.body).not.toHaveTextContent('0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')
 
-    fireEvent.change(screen.getByTestId('desk-amount'), { target: { value: '100' } })
-    expect(screen.getByTestId('desk-receive')).toHaveTextContent('50.00')
-    fireEvent.click(screen.getByTestId('desk-cek-swap'))
-    expect(screen.getByTestId('connect-modal')).toBeInTheDocument()
     await connectItlx(userItlg)
-    fireEvent.click(screen.getByTestId('desk-cek-swap'))
+    expect(screen.getByTestId('desk-action')).toHaveTextContent('Send ITLG')
+    expect(screen.getByTestId('desk-confirm-send')).toHaveTextContent('Confirm send: you send ITLG from your own InterLink wallet.')
+    await waitFor(() => expect(screen.getByTestId('desk-action')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('desk-action'))
     const status = await screen.findByTestId('desk-processing')
     expect(status).toHaveTextContent('Swap is being processed')
     expect(status).toHaveTextContent('Processing')
     expect(status).toHaveTextContent('100.00 ITLG')
     expect(status).toHaveTextContent('50.00 USDT')
     expect(status).toHaveTextContent(userItlg)
+    expect(screen.queryByTestId('desk-sent')).not.toBeInTheDocument()
     expect(document.body).not.toHaveTextContent(hiddenOwner)
     expect(document.body).not.toHaveTextContent('Owner settings')
     expect(document.body).not.toHaveTextContent('/gate/intlink-owner')
@@ -255,7 +267,7 @@ describe('InterlinkSwap UI', () => {
     expect(screen.queryByTestId('desk-owner-address')).not.toBeInTheDocument()
   })
 
-  it('asks a USDT swap to connect a BEP20 wallet before amount entry', async () => {
+  it('shows a USDT quote before connect and labels the send after the wallet connects', async () => {
     const hiddenOwner = getAddress('0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
     const walletAddress = getAddress('0x2222222222222222222222222222222222222222')
     vi.stubGlobal(
@@ -268,13 +280,15 @@ describe('InterlinkSwap UI', () => {
     )
     render(<App />)
     fireEvent.click(screen.getByTestId('desk-direction-usdt'))
-    expect(screen.getByTestId('desk-connect-hint')).toHaveTextContent('Connect your wallet')
-    expect(screen.queryByTestId('desk-amount')).not.toBeInTheDocument()
-    await waitFor(() => expect(screen.getByTestId('desk-swap')).toBeEnabled())
-    fireEvent.click(screen.getByTestId('desk-swap'))
+    expect(screen.getByTestId('desk-amount')).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('desk-amount'), { target: { value: '50' } })
+    expect(screen.getByTestId('desk-amount')).toHaveValue('50')
+    expect(screen.getByTestId('desk-receive')).toHaveTextContent('100.00')
+    expect(screen.getByTestId('desk-action')).toHaveTextContent('Connect your wallet')
+    await waitFor(() => expect(screen.getByTestId('desk-action')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('desk-action'))
     expect(screen.getByTestId('connect-modal')).toBeInTheDocument()
     expect(screen.getByTestId('wallet-row-metamask')).toHaveTextContent('MetaMask')
-    expect(screen.queryByTestId('desk-amount')).not.toBeInTheDocument()
     expect(document.querySelector('input[type="password"]')).toBeNull()
     expect(screen.queryByLabelText(/seed phrase|mnemonic|private key/i)).toBeNull()
 
@@ -286,14 +300,16 @@ describe('InterlinkSwap UI', () => {
       row: 'wallet-row-metamask',
       short: '0x2222…2222',
     })
-    expect(screen.getByTestId('desk-amount')).toBeInTheDocument()
-    fireEvent.change(screen.getByTestId('desk-amount'), { target: { value: '50' } })
-    expect(screen.getByTestId('desk-receive')).toHaveTextContent('100.00')
+    expect(screen.getByTestId('desk-action')).toHaveTextContent('Send USDT')
+    expect(screen.getByTestId('desk-confirm-send')).toHaveTextContent('Confirm send: you send USDT from your BEP20 wallet.')
+    expect(screen.getByTestId('desk-amount')).toHaveValue('50')
     expect(document.body).not.toHaveTextContent(hiddenOwner)
+    expect(document.body).not.toHaveTextContent('Cek Swap')
+    expect(document.body).not.toHaveTextContent('Periksa harga')
 
     fireEvent.click(screen.getByTestId('desk-direction-itlg'))
-    expect(screen.queryByTestId('desk-amount')).not.toBeInTheDocument()
-    expect(screen.getByTestId('desk-swap')).toHaveTextContent('Swap')
+    expect(screen.getByTestId('desk-amount')).toHaveValue('50')
+    expect(screen.getByTestId('desk-action')).toHaveTextContent('Connect your InterLink wallet')
   })
 
   it('does not open the ITLG swap view when the owner address is missing', async () => {
@@ -307,14 +323,13 @@ describe('InterlinkSwap UI', () => {
       }),
     )
     render(<App />)
-    await waitFor(() => expect(screen.getByTestId('desk-swap')).toBeEnabled())
-    fireEvent.click(screen.getByTestId('desk-swap'))
-    expect(await screen.findByText('The desk is not ready for ITLG.')).toBeInTheDocument()
-    expect(screen.queryByTestId('itlg-swap-view')).not.toBeInTheDocument()
-    expect(screen.getByTestId('desk-swap')).toHaveTextContent('Swap')
+    expect(screen.getByTestId('desk-amount')).toBeInTheDocument()
+    expect(await screen.findByTestId('desk-itlg-not-ready')).toHaveTextContent('The desk is not ready for ITLG.')
+    expect(screen.getByTestId('desk-action')).toHaveTextContent('Connect your InterLink wallet')
     fireEvent.click(screen.getByTestId('desk-direction-usdt'))
-    expect(screen.queryByText('The desk is not ready for ITLG.')).not.toBeInTheDocument()
-    expect(screen.getByTestId('desk-connect-hint')).toHaveTextContent('Connect your wallet')
+    expect(screen.queryByTestId('desk-itlg-not-ready')).not.toBeInTheDocument()
+    expect(screen.getByTestId('desk-amount')).toBeInTheDocument()
+    expect(screen.getByTestId('desk-action')).toHaveTextContent('Connect your wallet')
   })
 
   it('follows a saved language for the desk status', async () => {
@@ -349,14 +364,79 @@ describe('InterlinkSwap UI', () => {
     render(<App />)
     expect(screen.getByTestId('fixed-rate')).toHaveTextContent('Harga tetap')
     expect(document.documentElement.lang).toBe('id')
-    await waitFor(() => expect(screen.getByTestId('desk-swap')).toBeEnabled())
-    fireEvent.click(screen.getByTestId('desk-swap'))
-    expect(await screen.findByTestId('desk-cek-swap')).toHaveTextContent('Cek Swap')
+    fireEvent.change(screen.getByTestId('desk-amount'), { target: { value: '1' } })
+    expect(screen.getByTestId('desk-receive')).toHaveTextContent('0.50')
+    expect(screen.getByTestId('desk-action')).toHaveTextContent('Sambungkan dompet InterLink Anda')
+    expect(document.body).not.toHaveTextContent('Cek Swap')
+    expect(document.body).not.toHaveTextContent('Periksa harga')
     expect(document.body).not.toHaveTextContent('0xcccccccccccccccccccccccccccccccccccccccc')
     await connectItlx(userItlg)
-    fireEvent.change(screen.getByTestId('desk-amount'), { target: { value: '1' } })
-    fireEvent.click(screen.getByTestId('desk-cek-swap'))
+    expect(screen.getByTestId('desk-action')).toHaveTextContent('Kirim ITLG')
+    expect(screen.getByTestId('desk-confirm-send')).toHaveTextContent('Konfirmasi kirim: Anda mengirim ITLG dari dompet InterLink Anda sendiri.')
+    await waitFor(() => expect(screen.getByTestId('desk-action')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('desk-action'))
     expect(await screen.findByTestId('desk-processing')).toHaveTextContent('Swap sedang diproses')
+    expect(screen.queryByTestId('desk-sent')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('desk-direction-usdt'))
+    expect(screen.queryByTestId('desk-processing')).not.toBeInTheDocument()
+    expect(screen.getByTestId('desk-action')).toHaveTextContent('Kirim USDT')
+    expect(screen.getByTestId('desk-confirm-send')).toHaveTextContent('Konfirmasi kirim: Anda mengirim USDT dari dompet BEP20 Anda.')
+  })
+
+  it('shows a USDT send as sent and then processing, without the owner address', async () => {
+    const hiddenOwner = getAddress('0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+    const walletAddress = getAddress('0x2222222222222222222222222222222222222222')
+    const txHash = `0x${'cd'.repeat(32)}`
+    vi.mocked(sendErc20Transfer).mockResolvedValue(txHash as `0x${string}`)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.includes('/api/public-config')) return json({ rateUsdtPerItlg: '0.50', ready: true, hasItlgContract: false })
+        if (url.includes('/api/itlg-receive')) return json({ ready: true })
+        if (url.includes('/api/swap-target') && init?.method === 'POST') return json({ to: hiddenOwner, token: USDT })
+        if (url.includes('/api/orders') && init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as { txHash: string; walletAddress: string; direction: string }
+          return json({
+            order: {
+              id: 'ILS-USDT',
+              direction: body.direction,
+              amountIn: '50.00',
+              amountOut: '100.00',
+              rateUsdtPerItlg: '0.50',
+              paySymbol: 'USDT',
+              receiveSymbol: 'ITLG',
+              userReceive: body.walletAddress,
+              txHash: body.txHash,
+              status: 'pending',
+              createdAt: 1,
+            },
+          })
+        }
+        return json({ pairs: [] })
+      }),
+    )
+    render(<App />)
+    fireEvent.click(screen.getByTestId('desk-direction-usdt'))
+    await connectWallet({
+      address: walletAddress,
+      uuid: 'metamask-send',
+      name: 'MetaMask',
+      rdns: 'io.metamask',
+      row: 'wallet-row-metamask',
+      short: '0x2222…2222',
+    })
+    fireEvent.change(screen.getByTestId('desk-amount'), { target: { value: '50' } })
+    expect(screen.getByTestId('desk-action')).toHaveTextContent('Send USDT')
+    await waitFor(() => expect(screen.getByTestId('desk-action')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('desk-action'))
+    const status = await screen.findByTestId('desk-processing')
+    expect(screen.getByTestId('desk-sent')).toHaveTextContent('USDT was sent.')
+    expect(status).toHaveTextContent('Swap is being processed')
+    expect(vi.mocked(sendErc20Transfer)).toHaveBeenCalledWith(expect.anything(), walletAddress, USDT, hiddenOwner, 50n * 10n ** 18n)
+    expect(screen.getByTestId('desk-amount')).toHaveValue('50')
+    expect(document.body).not.toHaveTextContent(hiddenOwner)
+    expect(document.body).not.toHaveTextContent('Periksa harga')
   })
 
   it('states that perp and staking are not connected', () => {
